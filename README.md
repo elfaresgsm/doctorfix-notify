@@ -19,6 +19,26 @@ here imports, deploys or calls that project.
 
 Cost: zero. Nothing here expires, needs a card, or has a trial.
 
+
+## Where it runs now
+
+The webhook lives on Vercel, in its own project `doctorfix-notify` (Hobby plan,
+free, no card), at https://doctorfix-notify.vercel.app. It is a separate project
+from `doctorfix-bot` and shares nothing with it.
+
+- `api/index.py` is the whole service: the Telegram webhook answers `/start`,
+  `/stop`, `/list` and `/lang` in about a second, and the same function runs the
+  daily check when the Vercel cron calls `?job=check` at 03:45 UTC.
+- Subscriptions are still written to this repository, so both paths share one
+  store and either can run without double-sending.
+- This repository keeps the GitHub Actions versions as the fallback: the daily
+  check still runs at 06:45 UTC as a catch-up, and the poller is manual only
+  because a webhook and `getUpdates` cannot both be active on one bot.
+
+Environment on the Vercel project: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`,
+`GITHUB_TOKEN` (fine-grained, this repository only, contents and workflows write),
+`SUBS_REPO`.
+
 ## How it works
 
 - `notify.py poll` runs every five minutes. It reads commands from the bot,

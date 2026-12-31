@@ -5,9 +5,11 @@ name: Bot commands
 # every five, so a command is answered within seconds most of the time and
 # never later than the next run. Public repository, so the minutes are free.
 
+# The webhook on Vercel answers commands now, so this poller is OFF: Telegram
+# allows a webhook or getUpdates, never both, and a scheduled run here would
+# just get a 409. Kept as a manual fallback for the day the Vercel project is
+# gone: dispatch it by hand after removing the webhook.
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:

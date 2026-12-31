@@ -1,0 +1,8 @@
+{
+  "functions": {
+    "api/index.py": { "maxDuration": 60 }
+  },
+  "crons": [
+    { "path": "/api/index?job=check", "schedule": "45 3 * * *" }
+  ]
+}

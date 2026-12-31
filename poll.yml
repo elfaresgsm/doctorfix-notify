@@ -1,0 +1,56 @@
+name: Bot commands
+
+# Telegram cannot push to a repository, and a webhook needs a server. This
+# workflow is the server instead: it long-polls the Bot API for four minutes
+# every five, so a command is answered within seconds most of the time and
+# never later than the next run. Public repository, so the minutes are free.
+
+# The webhook on Vercel answers commands now, so this poller is OFF: Telegram
+# allows a webhook or getUpdates, never both, and a scheduled run here would
+# just get a 409. Kept as a manual fallback for the day the Vercel project is
+# gone: dispatch it by hand after removing the webhook.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bot-poll
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Answer commands
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: python notify.py poll --seconds 240
+
+      - name: Save subscriptions
+        run: |
+          set -euo pipefail
+          git config user.name "doctorfix-notify"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add subs.json state.json
+          if git diff --cached --quiet; then
+            echo "nothing changed"
+            exit 0
+          fi
+          git commit -m "subscriptions $(date -u +%FT%TZ)"
+          for attempt in 1 2 3; do
+            if git pull --rebase --autostash --quiet origin main && git push --quiet; then
+              echo "saved on attempt $attempt"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::warning title=Subscriptions not saved::subs.json changed but the push did not land; the next run retries from the current file."

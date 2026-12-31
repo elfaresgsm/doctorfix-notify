@@ -4,9 +4,11 @@ name: New build notifications
 # each of those, compares the index with the last run, and messages everyone
 # subscribed to a codename that gained a build.
 
+# The Vercel cron does the 03:45 UTC run now. This stays as a later catch-up:
+# if Vercel missed, this run finds the change and sends it, and the shared
+# builds.json means whichever runs second stays quiet.
 on:
   schedule:
-    - cron: "45 3 * * *"
     - cron: "45 6 * * *"
   workflow_dispatch:
 
