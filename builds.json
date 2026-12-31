@@ -1,21 +1,23 @@
 {
  "codes": {
   "odin_m2": {
-   "seen": "2026-12-31T17:53:10Z",
+   "seen": "2026-12-31T17:53:49Z",
    "sig": "8a59e8ef85fd2a789129afda02fd2f924c4761ad",
    "u": [
     "https://mirrorbits.lineageos.org/full/odin_m2/20261231/lineage-22.2-20261231-nightly-odin_m2-signed.zip"
    ]
   },
   "sunfish": {
-   "seen": "2026-12-30T03:45:00Z",
-   "sig": "62383d9304584dc4d34eb088b0dc4cd1fcc8c58b",
+   "seen": "2026-12-31T17:53:49Z",
+   "sig": "54eb2a6461cd85874dea98a904f1568b76004af8",
    "u": [
-    "https://mirrorbits.lineageos.org/full/sunfish/20261224/lineage-24.0-20261224-nightly-sunfish-signed.zip"
+    "https://mirrorbits.lineageos.org/full/sunfish/20261231/lineage-24.0-20261231-nightly-sunfish-signed.zip",
+    "https://dumps.tadiphone.dev/dumps/google/sunfish/plain/boot.img?h=sunfish-userdebug-13-TQ3A.230805.001.S1-10786265-dev-keys",
+    "https://dl.google.com/dl/android/aosp/sunfish-tq3a.230805.001.s2-factory-aafe4e24.zip"
    ]
   }
  },
  "inactive": [],
  "index_generated": "2026-12-31",
- "last_run": "2026-12-31T17:53:10Z"
+ "last_run": "2026-12-31T17:53:49Z"
 }
