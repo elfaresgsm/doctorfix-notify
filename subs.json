@@ -1,8 +1,10 @@
 {
  "subs": {
   "1589291714": {
+   "active": true,
    "codes": [
-    "odin_m2"
+    "odin_m2",
+    "sunfish"
    ],
    "lang": "ar"
   }
