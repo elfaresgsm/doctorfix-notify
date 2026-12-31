@@ -293,8 +293,8 @@ def new_build_message(code, rows, lang):
         body = "\n\n".join(build_block(row, lang_key) for row in rows[:3])
         page = 'ℹ️ <a href="%s">%s</a>' % (escape(device_page(code)), L[lang_key]["page"])
         blocks.append(head + "\n" + body + "\n" + page)
-    text = "\n\n➖➖➖\n\n".join(blocks)
-    footer = "إلغاء الاشتراك /stop · Unsubscribe /stop · Отписка /stop"
+    text = "\n\n· · ·\n\n".join(blocks)
+    footer = "لإلغاء الاشتراك أرسل /stop\nUnsubscribe: /stop · Отписка: /stop"
     return text + "\n\n" + footer
 
 
