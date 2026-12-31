@@ -8,12 +8,10 @@
    ]
   },
   "sunfish": {
-   "seen": "2026-12-31T17:53:10Z",
-   "sig": "54eb2a6461cd85874dea98a904f1568b76004af8",
+   "seen": "2026-12-30T03:45:00Z",
+   "sig": "62383d9304584dc4d34eb088b0dc4cd1fcc8c58b",
    "u": [
-    "https://mirrorbits.lineageos.org/full/sunfish/20261231/lineage-24.0-20261231-nightly-sunfish-signed.zip",
-    "https://dumps.tadiphone.dev/dumps/google/sunfish/plain/boot.img?h=sunfish-userdebug-13-TQ3A.230805.001.S1-10786265-dev-keys",
-    "https://dl.google.com/dl/android/aosp/sunfish-tq3a.230805.001.s2-factory-aafe4e24.zip"
+    "https://mirrorbits.lineageos.org/full/sunfish/20261224/lineage-24.0-20261224-nightly-sunfish-signed.zip"
    ]
   }
  },
