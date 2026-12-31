@@ -1,4 +1,11 @@
 {
- "version": 1,
- "subs": {}
+ "subs": {
+  "1589291714": {
+   "codes": [
+    "odin_m2"
+   ],
+   "lang": "ar"
+  }
+ },
+ "version": 1
 }
