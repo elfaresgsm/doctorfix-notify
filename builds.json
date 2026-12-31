@@ -1,4 +1,13 @@
 {
- "codes": {},
- "inactive": []
+ "codes": {
+  "odin_m2": {
+   "seen": "2026-12-30T03:45:00Z",
+   "sig": "9a44ed8a744bc97d4c2b10ff3f22501d78448957",
+   "u": [
+    "https://mirrorbits.lineageos.org/full/odin_m2/20261224/lineage-22.2-20261224-nightly-odin_m2-signed.zip"
+   ]
+  }
+ },
+ "inactive": [],
+ "last_run": "2026-12-31T16:44:22Z"
 }
