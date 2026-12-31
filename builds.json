@@ -1,7 +1,7 @@
 {
  "codes": {
   "odin_m2": {
-   "seen": "2026-12-31T16:50:53Z",
+   "seen": "2026-12-31T16:52:25Z",
    "sig": "8a59e8ef85fd2a789129afda02fd2f924c4761ad",
    "u": [
     "https://mirrorbits.lineageos.org/full/odin_m2/20261231/lineage-22.2-20261231-nightly-odin_m2-signed.zip"
@@ -10,5 +10,5 @@
  },
  "inactive": [],
  "index_generated": "2026-12-31",
- "last_run": "2026-12-31T16:50:54Z"
+ "last_run": "2026-12-31T16:52:25Z"
 }
