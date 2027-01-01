@@ -1,0 +1,12 @@
+{
+  "certificates": [
+    {
+      "number": "DFP-2027-69498C",
+      "name": "Production Test",
+      "course": "phone-repair-from-zero",
+      "score": "18/20",
+      "issued": "2027-01-01",
+      "at": "2027-01-01T09:57:34Z"
+    }
+  ]
+}
