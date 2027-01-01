@@ -15,6 +15,13 @@
     "https://dumps.tadiphone.dev/dumps/google/sunfish/plain/boot.img?h=sunfish-userdebug-13-TQ3A.230805.001.S1-10786265-dev-keys",
     "https://dl.google.com/dl/android/aosp/sunfish-tq3a.230805.001.s2-factory-aafe4e24.zip"
    ]
+  },
+  "tungsten": {
+   "seen": "2026-12-31T03:45:00Z",
+   "sig": "9b93145ece561013843598225e0f41bd06f28dbc",
+   "u": [
+    "https://mirrorbits.lineageos.org/full/tungsten/20261225/lineage-24.0-20261225-nightly-tungsten-signed.zip"
+   ]
   }
  },
  "inactive": [],
