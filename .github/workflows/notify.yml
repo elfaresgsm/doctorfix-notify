@@ -1,56 +1,35 @@
-name: New build notifications
+name: Daily check fallback
 
-# The site publishes at 03:17 UTC, with a retry at 06:17 UTC. This runs after
-# each of those, compares the index with the last run, and messages everyone
-# subscribed to a codename that gained a build.
-
-# The Vercel cron does the 03:45 UTC run now. This stays as a later catch-up:
-# if Vercel missed, this run finds the change and sends it, and the shared
-# builds.json means whichever runs second stays quiet.
+# The Vercel cron runs the check at 03:45 UTC, right after the site publishes at
+# 03:17. This is the catch-up path for a day the cron does not fire: it calls the
+# same endpoint. The state it compares lives in the private data repository, so
+# whichever path runs second stays quiet and nobody is messaged twice.
+#
+# It needs one repository secret, CRON_SECRET, holding the same value as the
+# Vercel project's. Until that secret exists this workflow does nothing and says
+# so, which is better than a red run every morning.
 on:
   schedule:
     - cron: "45 6 * * *"
   workflow_dispatch:
 
-permissions:
-  contents: write
-
-concurrency:
-  group: notify
-  cancel-in-progress: false
-
 jobs:
-  notify:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Notify subscribers of new builds
+      - name: Call the check endpoint
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-        run: python notify.py check
-
-      - name: Record the state this run saw
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           set -euo pipefail
-          git config user.name "doctorfix-notify"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add builds.json
-          if git diff --cached --quiet; then
-            echo "nothing changed"
+          if [ -z "${CRON_SECRET:-}" ]; then
+            echo "CRON_SECRET is not set on this repository: nothing to do."
             exit 0
           fi
-          git commit -m "build state $(date -u +%FT%TZ)"
-          for attempt in 1 2 3; do
-            if git pull --rebase --autostash --quiet origin main && git push --quiet; then
-              echo "saved on attempt $attempt"
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "::warning title=State not saved::builds.json changed but the push did not land; the next run may re-send a build it already announced."
+          code=$(curl -sS -o /tmp/out.json -w '%{http_code}' \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "https://doctorfix-notify.vercel.app/api/index?job=check")
+          cat /tmp/out.json
+          echo
+          test "$code" = "200"

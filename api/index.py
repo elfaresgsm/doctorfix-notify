@@ -1,43 +1,81 @@
-"""Doctor Fix Pro build alerts: Telegram webhook and daily check.
+"""Doctor Fix Pro build alerts and the course exam.
 
 One Vercel Python function, standard library only, no dependencies.
 
   POST /api/index                Telegram webhook. Answers /start, /stop,
                                  /list and /lang immediately and writes the
-                                 subscription to the GitHub repository.
+                                 subscription to the private data repository.
   GET  /api/index?job=check      Daily check, called by the Vercel cron after
                                  the site publishes. Reads the index the site
                                  already publishes, compares each subscribed
                                  codename with the last state, messages only
-                                 what changed.
+                                 what changed. Bearer CRON_SECRET only.
+  POST /api/exam/start           {course} -> one-time exam token (rewritten to
+                                 ?job=exam_start). The quiz page calls this when
+                                 a student starts the exam.
+  POST /api/exam/submit          {token, course, name, answers} -> the server
+                                 scores the answers against its own key and, on
+                                 a pass, issues a certificate number
+                                 (?job=exam_submit).
+  GET  /api/index?job=diag       Header and client-address report for the
+                                 deployment, bearer CRON_SECRET only.
 
-Storage is two JSON files in elfaresgsm/doctorfix-notify, the same files the
-GitHub Actions fallback uses, so either path can run without double-sending.
+Nothing private lives in the public repository any more: subscriptions, build
+state, exam tokens and the certificate registry are all in the private data
+repository, read and written with STORE_TOKEN.
 
 Environment:
   TELEGRAM_BOT_TOKEN        the notification bot's token
   TELEGRAM_WEBHOOK_SECRET   the secret_token given to setWebhook
-  GITHUB_TOKEN              fine-grained token, contents read/write on SUBS_REPO
-  SUBS_REPO                 default elfaresgsm/doctorfix-notify
+  STORE_TOKEN               fine-grained token, contents read/write on STORE_REPO
+  STORE_REPO                default elfaresgsm/doctorfix-notify-data (private)
+  CRON_SECRET               random 32+ characters; the only cron credential
 """
 
 import base64
 import gzip
 import hashlib
+import hmac
 import json
 import os
+import random
+import re
+import secrets
 import time
+import zlib
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler
 
 BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
-GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
-REPO = os.environ.get("SUBS_REPO", "elfaresgsm/doctorfix-notify")
+STORE_TOKEN = os.environ.get("STORE_TOKEN", "")
+STORE_REPO = os.environ.get("STORE_REPO", "elfaresgsm/doctorfix-notify-data")
+CRON_SECRET = os.environ.get("CRON_SECRET", "")
 TG = os.environ.get("TG_API_BASE", "https://api.telegram.org").rstrip("/")
 GH = os.environ.get("GITHUB_API_BASE", "https://api.github.com").rstrip("/")
+
+SUBS = "subs.json"
+STATE = "builds.json"
+REGISTRY = "certificates.json"
+EXAM_KEY = "exam_key.json"
+EXAM_TOKENS = "exam_tokens.json"
+
+ALLOWED_ORIGINS = (
+    "https://doctorfixpro.vercel.app",
+    "https://elfaresgsm.github.io",
+    "http://localhost:8899",
+    "http://127.0.0.1:8899",
+)
+
+TOKEN_TTL = 1800
+START_PER_HOUR = 10
+START_PER_DAY = 60
+SUBMIT_PER_HOUR = 20
+LOOKUP_PER_MINUTE = 60
+LOOKUP_PER_HOUR = 600
 
 SITE = "https://elfaresgsm.github.io/doctorfixpro"
 DATA_URLS = [
@@ -78,13 +116,15 @@ def tg(method, payload=None, timeout=15):
     return _request("%s/bot%s/%s" % (TG, BOT_TOKEN, method), payload or {}, timeout=timeout)
 
 
-def gh_headers():
-    return {"Authorization": "Bearer " + GH_TOKEN, "Accept": "application/vnd.github+json"}
+def store_headers():
+    return {"Authorization": "Bearer " + STORE_TOKEN, "Accept": "application/vnd.github+json"}
 
 
-def gh_get(path):
-    """(parsed json, sha) for a file in the repository, or (None, None)."""
-    res = _request("%s/repos/%s/contents/%s" % (GH, REPO, path), headers=gh_headers())
+def store_get(path):
+    """(parsed json, sha) for a file in the private data repository."""
+    if not STORE_TOKEN:
+        raise RuntimeError("STORE_TOKEN is not set")
+    res = _request("%s/repos/%s/contents/%s" % (GH, STORE_REPO, path), headers=store_headers())
     if not isinstance(res, dict) or "content" not in res:
         return None, None
     raw = base64.b64decode(res["content"])
@@ -94,7 +134,10 @@ def gh_get(path):
         return None, res.get("sha")
 
 
-def gh_put(path, doc, sha, message):
+def store_put(path, doc, sha, message):
+    """Write one file; raises urllib.error.HTTPError (409 = someone wrote first)."""
+    if not STORE_TOKEN:
+        raise RuntimeError("STORE_TOKEN is not set")
     payload = {
         "message": message,
         "content": base64.b64encode(json.dumps(doc, indent=1, sort_keys=True).encode()).decode(),
@@ -102,8 +145,42 @@ def gh_put(path, doc, sha, message):
     }
     if sha:
         payload["sha"] = sha
-    return _request("%s/repos/%s/contents/%s" % (GH, REPO, path), payload,
-                    headers=gh_headers(), method="PUT")
+    body = json.dumps(payload).encode()
+    req = urllib.request.Request("%s/repos/%s/contents/%s" % (GH, STORE_REPO, path),
+                                 data=body, method="PUT",
+                                 headers=dict(store_headers(), **{"Content-Type": "application/json"}))
+    with urllib.request.urlopen(req, timeout=20) as res:
+        return json.loads(res.read() or b"{}")
+
+
+# --------------------------------------------------------------- addresses
+
+def client_ip(headers, fallback=""):
+    """The address the platform saw. Never the caller's own X-Forwarded-For."""
+    real = (headers.get("x-real-ip") or "").strip()
+    if real:
+        return real
+    vercel = (headers.get("x-vercel-forwarded-for") or "").strip()
+    if vercel:
+        return vercel.split(",")[0].strip()
+    chain = [p.strip() for p in (headers.get("x-forwarded-for") or "").split(",") if p.strip()]
+    if chain:
+        return chain[-1]
+    return fallback or "0.0.0.0"
+
+
+def ip_hash(ip):
+    return hashlib.sha256(("dfp-notify:" + (ip or "")).encode()).hexdigest()[:16]
+
+
+def cron_ok(headers):
+    """Bearer CRON_SECRET in constant time. No header-only shortcut."""
+    if len(CRON_SECRET) < 24:
+        return False
+    auth = headers.get("authorization") or ""
+    if not auth.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(auth[7:].strip().encode(), CRON_SECRET.encode())
 
 
 # --------------------------------------------------------------------- index
@@ -369,9 +446,9 @@ def handle_update(update, subs, sha):
 # ---------------------------------------------------------------- daily check
 
 def run_check():
-    subs_doc, subs_sha = gh_get("subs.json")
+    subs_doc, subs_sha = store_get(SUBS)
     subs = (subs_doc or {}).get("subs") or {}
-    state, state_sha = gh_get("builds.json")
+    state, state_sha = store_get(STATE)
     state = state or {}
     codes_state = state.get("codes") or {}
     inactive = set(str(x) for x in (state.get("inactive") or []))
@@ -382,7 +459,7 @@ def run_check():
             wanted.update(user.get("codes") or [])
     if not wanted:
         state["last_run"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        gh_put("builds.json", state, state_sha, "state: no subscribers")
+        store_put(STATE, state, state_sha, "state: no subscribers")
         return {"checked": 0, "sent": 0, "note": "no subscribers"}
 
     data = fetch_index()
@@ -427,8 +504,174 @@ def run_check():
     state["inactive"] = sorted(inactive)
     state["last_run"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     state["index_generated"] = data.get("generated")
-    gh_put("builds.json", state, state_sha, "state: %d sent" % sent)
+    store_put(STATE, state, state_sha, "state: %d sent" % sent)
     return {"checked": len(wanted), "sent": sent, "failures": failures}
+
+
+# ----------------------------------------------------------------------- exam
+
+B36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def clean_name(value):
+    """A name as it may appear on a certificate: printable, bounded, no markup."""
+    text = str(value or "")
+    text = re.sub(r"<[^>]*>", "", text)
+    text = "".join(ch for ch in text if ch.isprintable())
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) < 2 or len(text) > 60:
+        return ""
+    if not re.search(r"[^\W\d_]", text, re.UNICODE):
+        return ""
+    return text
+
+
+def check_char(payload):
+    return B36[zlib.crc32(payload.encode()) % 36]
+
+
+def new_number(taken):
+    year = datetime.now(timezone.utc).year
+    for _ in range(30):
+        body = "%08X" % random.randrange(16 ** 8)
+        num = "DFP-%d-%s-%s" % (year, body, check_char("%d%s" % (year, body)))
+        if num not in taken:
+            return num
+    raise RuntimeError("could not allocate a number")
+
+
+def number_ok(value):
+    """Structure plus check character, so the number space cannot be scanned."""
+    parts = str(value or "").upper().split("-")
+    if len(parts) != 4 or parts[0] != "DFP":
+        return False
+    year, body, chk = parts[1], parts[2], parts[3]
+    if len(year) != 4 or not year.isdigit():
+        return False
+    if len(body) != 8 or any(c not in "0123456789ABCDEF" for c in body):
+        return False
+    return chk == check_char(year + body)
+
+
+def load_courses():
+    """The answer key lives only in the private repository, never in a client."""
+    doc, _ = store_get(EXAM_KEY)
+    out = {}
+    for name, spec in ((doc or {}).get("courses") or {}).items():
+        try:
+            key = [int(x) for x in (spec.get("key") or [])]
+            total = int(spec.get("total") or len(key))
+            mark = int(spec.get("pass") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not key or total != len(key) or mark < 1 or mark > total:
+            continue
+        if any(a < 0 or a > 2 for a in key):
+            continue
+        out[name] = {"title": spec.get("title") or name, "pass": mark, "total": total, "key": key}
+    return out
+
+
+def exam_start(body, ip):
+    course = str(body.get("course") or "").strip()
+    courses = load_courses()
+    spec = courses.get(course)
+    if not spec:
+        return 400, {"ok": False, "error": "unknown course"}
+    now = time.time()
+    doc, sha = store_get(EXAM_TOKENS)
+    entries = {k: v for k, v in ((doc or {}).get("tokens") or {}).items()
+               if isinstance(v, dict) and now - float(v.get("at") or 0) < 86400}
+    who = ip_hash(ip)
+    hour = sum(1 for v in entries.values() if v.get("ip") == who and now - float(v.get("at") or 0) < 3600)
+    day = sum(1 for v in entries.values() if v.get("ip") == who)
+    if hour >= START_PER_HOUR or day >= START_PER_DAY:
+        return 429, {"ok": False, "error": "too many exam starts from this address. Try again later."}
+    token = secrets.token_urlsafe(24)
+    entries[hashlib.sha256(token.encode()).hexdigest()] = {
+        "course": course, "at": now, "exp": now + TOKEN_TTL, "used": False, "ip": who,
+    }
+    store_put(EXAM_TOKENS, {"version": 1, "tokens": entries}, sha, "exam token issued")
+    return 200, {"ok": True, "token": token, "course": course,
+                 "questions": spec["total"], "pass": spec["pass"], "expires_in": TOKEN_TTL}
+
+
+def exam_submit(body, ip):
+    token = str(body.get("token") or "")
+    course = str(body.get("course") or "").strip()
+    name = clean_name(body.get("name"))
+    answers = body.get("answers")
+    if len(token) < 20 or len(token) > 200:
+        return 400, {"ok": False, "error": "a token from /api/exam/start is required"}
+    courses = load_courses()
+    spec = courses.get(course)
+    if not spec:
+        return 400, {"ok": False, "error": "unknown course"}
+    if not name:
+        return 400, {"ok": False, "error": "a name of 2 to 60 letters is required"}
+    if not isinstance(answers, list) or len(answers) != spec["total"]:
+        return 400, {"ok": False, "error": "expected %d answers" % spec["total"]}
+    try:
+        answers = [int(a) for a in answers]
+    except (TypeError, ValueError):
+        return 400, {"ok": False, "error": "answers must be numbers"}
+    if any(a < 0 or a > 2 for a in answers):
+        return 400, {"ok": False, "error": "answers must be 0, 1 or 2"}
+
+    now = time.time()
+    doc, sha = store_get(EXAM_TOKENS)
+    entries = (doc or {}).get("tokens") or {}
+    key = hashlib.sha256(token.encode()).hexdigest()
+    rec = entries.get(key)
+    if not isinstance(rec, dict):
+        return 400, {"ok": False, "error": "unknown token"}
+    if rec.get("used"):
+        return 400, {"ok": False, "error": "this token has already been used"}
+    if float(rec.get("exp") or 0) < now:
+        return 400, {"ok": False, "error": "this token has expired"}
+    if rec.get("course") != course:
+        return 400, {"ok": False, "error": "this token belongs to another course"}
+    who = ip_hash(ip)
+    recent = sum(1 for v in entries.values()
+                 if isinstance(v, dict) and v.get("used") and v.get("ip") == who
+                 and now - float(v.get("used_at") or 0) < 3600)
+    if recent >= SUBMIT_PER_HOUR:
+        return 429, {"ok": False, "error": "too many submissions from this address. Try again later."}
+
+    score = sum(1 for given, right in zip(answers, spec["key"]) if given == right)
+    passed = score >= spec["pass"]
+
+    # Mark the token used first: a token can never score twice.
+    rec["used"] = True
+    rec["used_at"] = now
+    rec["score"] = score
+    store_put(EXAM_TOKENS, {"version": 1, "tokens": entries}, sha, "exam token used")
+
+    if not passed:
+        return 200, {"ok": True, "passed": False, "score": score, "total": spec["total"]}
+
+    registry, rsha = store_get(REGISTRY)
+    registry = registry or {"certificates": []}
+    taken = {str(c.get("number", "")).upper() for c in registry.get("certificates", [])}
+    number = new_number(taken)
+    issued = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    record = {
+        "number": number, "name": name, "course": course,
+        "score": "%d/%d" % (score, spec["total"]), "issued": issued,
+        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    registry.setdefault("certificates", []).append(record)
+    try:
+        store_put(REGISTRY, registry, rsha, "certificate %s" % number)
+    except urllib.error.HTTPError as err:
+        if err.code != 409:
+            raise
+        registry, rsha = store_get(REGISTRY)
+        registry = registry or {"certificates": []}
+        registry.setdefault("certificates", []).append(record)
+        store_put(REGISTRY, registry, rsha, "certificate %s" % number)
+    return 200, {"ok": True, "passed": True, "score": score, "total": spec["total"],
+                 "number": number, "issued": issued}
 
 
 # -------------------------------------------------------------------- handler
@@ -439,21 +682,45 @@ class handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def _cors(self):
+        origin = self.headers.get("Origin", "")
+        if origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Cache-Control", "no-store")
+
     def _send(self, code, obj):
         body = json.dumps(obj).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self._cors()
         self.end_headers()
         self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors()
+        self.end_headers()
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
-        if query.get("job") == ["check"]:
-            if not (self.headers.get("x-vercel-cron") or
-                    self.headers.get("authorization") == "Bearer " + WEBHOOK_SECRET):
+        job = (query.get("job") or [""])[0]
+        if job in ("check", "diag"):
+            if not cron_ok(self.headers):
                 return self._send(401, {"error": "unauthorized"})
+            if job == "diag":
+                keep = ("x-real-ip", "x-vercel-forwarded-for", "x-forwarded-for",
+                        "x-vercel-id", "user-agent")
+                return self._send(200, {
+                    "ip": client_ip(self.headers, self.client_address[0]),
+                    "headers": {k: self.headers.get(k) for k in keep},
+                    "store_repo": STORE_REPO,
+                    "cron_secret_set": len(CRON_SECRET) >= 24,
+                })
             try:
                 return self._send(200, run_check())
             except Exception as exc:  # noqa: BLE001
@@ -461,8 +728,30 @@ class handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "service": "doctorfix-notify"})
 
     def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        job = (urllib.parse.parse_qs(parsed.query).get("job") or [""])[0]
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b"{}"
+
+        if job in ("exam_start", "exam_submit"):
+            if length > 4000:
+                return self._send(413, {"ok": False, "error": "body too large"})
+            try:
+                body = json.loads(raw or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self._send(400, {"ok": False, "error": "bad json"})
+            ip = client_ip(self.headers, self.client_address[0])
+            try:
+                if job == "exam_start":
+                    status, payload = exam_start(body, ip)
+                else:
+                    status, payload = exam_submit(body, ip)
+            except Exception:  # noqa: BLE001 - never leak internals
+                return self._send(502, {"ok": False, "error": "the exam store is unavailable"})
+            return self._send(status, payload)
+
         if WEBHOOK_SECRET and self.headers.get("x-telegram-bot-api-secret-token") != WEBHOOK_SECRET:
             return self._send(401, {"error": "bad secret"})
         try:
@@ -473,7 +762,7 @@ class handler(BaseHTTPRequestHandler):
         # Answer the user first: the reply is what they are waiting for, and the
         # subscription write is the slow part.
         try:
-            subs_doc, sha = gh_get("subs.json")
+            subs_doc, sha = store_get(SUBS)
             subs = (subs_doc or {}).get("subs") or {}
             reply, changed, _ = handle_update(update, subs, sha)
             if reply:
@@ -486,11 +775,14 @@ class handler(BaseHTTPRequestHandler):
                 })
             if changed:
                 doc = {"version": 1, "subs": subs}
-                res = gh_put("subs.json", doc, sha, "subscription change via webhook")
-                if not (res.get("content") or {}).get("sha"):
+                try:
+                    store_put(SUBS, doc, sha, "subscription change via webhook")
+                except urllib.error.HTTPError as err:
+                    if err.code != 409:
+                        raise
                     # someone else wrote between our read and our write: retry once
-                    _, fresh_sha = gh_get("subs.json")
-                    gh_put("subs.json", doc, fresh_sha, "subscription change via webhook (retry)")
+                    _, fresh_sha = store_get(SUBS)
+                    store_put(SUBS, doc, fresh_sha, "subscription change via webhook (retry)")
         except Exception as exc:  # noqa: BLE001
             return self._send(500, {"error": str(exc)})
         return self._send(200, {"ok": True})

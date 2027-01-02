@@ -1,7 +1,12 @@
 {
   "functions": {
-    "api/index.py": { "maxDuration": 60 }
+    "api/index.py": { "maxDuration": 60 },
+    "api/certificate.py": { "maxDuration": 30 }
   },
+  "rewrites": [
+    { "source": "/api/exam/start", "destination": "/api/index?job=exam_start" },
+    { "source": "/api/exam/submit", "destination": "/api/index?job=exam_submit" }
+  ],
   "crons": [
     { "path": "/api/index?job=check", "schedule": "45 3 * * *" }
   ]

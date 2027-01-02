@@ -7,93 +7,60 @@ one device codename and gets a message when a new build for it appears at
 This is a separate bot from the repair assistant `@DOCTORFIXPRO_AI_BOT`. Nothing
 here imports, deploys or calls that project.
 
-## Why this shape
+## What runs
 
-| Need | Choice | Why |
+| Piece | Where | Why |
 | --- | --- | --- |
-| Storage | `subs.json` in this repository | Free, versioned, no database, no card. Writes go through the GitHub API with the job's own token. |
-| Scheduling | GitHub Actions cron | Free on a public repository, unlimited minutes, no trial. The site itself already publishes this way. |
-| Webhook | none: the bot long-polls `getUpdates` for four minutes every five | Telegram needs a public HTTPS endpoint for a webhook, and a host is the one thing that is not free forever. Polling needs nothing. |
-| Delivery | Telegram Bot API `sendMessage` | Free, and the message lands where the audience already is. |
-| Source of truth | the published index `data/build-data.b64` | The site already computes it daily. No second crawler, no duplicated rules. |
+| `api/index.py` | Vercel, project `doctorfix-notify` | Telegram webhook (`/start`, `/stop`, `/list`, `/lang`), the daily check at `?job=check`, and the exam endpoints behind `/api/exam/start` and `/api/exam/submit`. |
+| `api/certificate.py` | same deployment | Verification only: `GET /api/certificate?number=DFP-...`. Its POST answers 405; nothing can be minted there. |
+| Scheduling | Vercel cron, `45 3 * * *` UTC | The site publishes at 03:17 and retries at 06:17. `.github/workflows/notify.yml` is the catch-up path. |
+| Data | private repository `elfaresgsm/doctorfix-notify-data` | Subscriptions, build state, exam tokens, the answer key and the certificate registry. Reached with `STORE_TOKEN`. |
+| Delivery | Telegram Bot API `sendMessage` | Free, and it lands where the audience already is. |
+| Source of truth | the published index `data/build-data.b64` | The site already computes it daily. No second crawler. |
 
 Cost: zero. Nothing here expires, needs a card, or has a trial.
 
+**This repository is code only.** No subscription, no certificate and no exam
+material is stored here, and no file in it should ever carry one.
 
-## Where it runs now
+## Environment on the Vercel project
 
-The webhook lives on Vercel, in its own project `doctorfix-notify` (Hobby plan,
-free, no card), at https://doctorfix-notify.vercel.app. It is a separate project
-from `doctorfix-bot` and shares nothing with it.
+- `TELEGRAM_BOT_TOKEN` - the notification bot's token.
+- `TELEGRAM_WEBHOOK_SECRET` - the `secret_token` given to `setWebhook`.
+- `CRON_SECRET` - 32+ random characters. The check endpoint accepts
+  `Authorization: Bearer <CRON_SECRET>` and nothing else; there is no header
+  shortcut, and the function refuses every cron call if the secret is shorter
+  than 24 characters.
+- `STORE_TOKEN` - fine-grained GitHub token, contents read/write on
+  `elfaresgsm/doctorfix-notify-data` only. Expires 2027-04-02; rotate before then.
+- `STORE_REPO` - `elfaresgsm/doctorfix-notify-data`.
 
-- `api/index.py` is the whole service: the Telegram webhook answers `/start`,
-  `/stop`, `/list` and `/lang` in about a second, and the same function runs the
-  daily check when the Vercel cron calls `?job=check` at 03:45 UTC.
-- Subscriptions are still written to this repository, so both paths share one
-  store and either can run without double-sending.
-- This repository keeps the GitHub Actions versions as the fallback: the daily
-  check still runs at 06:45 UTC as a catch-up, and the poller is manual only
-  because a webhook and `getUpdates` cannot both be active on one bot.
+## How a certificate is issued
 
-Environment on the Vercel project: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`,
-`GITHUB_TOKEN` (fine-grained, this repository only, contents and workflows write),
-`SUBS_REPO`.
+1. The quiz page calls `POST /api/exam/start {"course": "..."}` and gets a
+   one-time token (32 characters, 30 minute life), the question count and the
+   pass mark. Unknown course: 400. More than 10 starts an hour or 60 a day from
+   one address: 429.
+2. The student answers. The page calls
+   `POST /api/exam/submit {"token","course","name","answers":[20 integers 0-2]}`.
+3. The server scores the answers against the key in the private repository. It
+   never reads a score from the client. The token is marked used before any
+   record is written, so a token can never score twice.
+4. On a pass it writes one record to the private registry and returns the number
+   and issue date. On a fail it returns the score and stores nothing.
+5. `GET /api/certificate?number=DFP-...` answers the verification page. A number
+   carries a check character (`DFP-2027-1A2B3C4D-K`), so a number that does not
+   check out is answered exactly like one that does not exist, and lookups are
+   limited per address.
 
-## How it works
+## Applying the answer key
 
-- `notify.py poll` runs every five minutes. It reads commands from the bot,
-  updates `subs.json`, and replies in the subscriber's language.
-- `notify.py check` runs after each daily publish (03:45 and 06:45 UTC, after
-  the site's 03:17 and 06:17 UTC builds). It reads the index, compares each
-  subscribed codename's build signature with `builds.json`, and messages every
-  subscriber of a codename that gained a build.
-- The first run for a codename records a baseline and sends nothing, so a new
-  subscriber is never greeted with the whole backlog.
-- A chat that blocked the bot is recorded in `builds.json` and skipped.
+The key lives at `exam_key.json` in the private repository:
 
-## Commands
-
-| Command | Effect |
-| --- | --- |
-| `/start <codename>` | subscribe, e.g. `/start a15` |
-| `/stop <codename>` | unsubscribe from one device |
-| `/stop` | unsubscribe from everything |
-| `/list` | show subscriptions |
-| `/lang ar\|en\|ru` | choose the reply language (default Arabic) |
-
-Deep link from the site: `https://t.me/<bot_username>?start=<codename>`.
-
-## Files
-
-| File | Writer | Content |
-| --- | --- | --- |
-| `subs.json` | poll job | `{"subs": {"<chat_id>": {"lang": "ar", "codes": ["a15"]}}}` |
-| `state.json` | poll job | the Telegram update offset |
-| `builds.json` | notify job | last build signature per codename, blocked chats, last run time |
-
-Each job writes only its own files, so the two workflows never conflict.
-
-## Running it by hand
-
-```bash
-export TELEGRAM_BOT_TOKEN=...
-python3 notify.py whoami            # confirm the token and the bot username
-python3 notify.py render a15        # print the message for one codename
-python3 notify.py check --dry-run   # what would be sent right now
-python3 notify.py check             # send for real
-python3 notify.py poll --seconds 60 # answer commands for a minute
-python3 tests/test_flow.py          # offline end to end test, no token needed
+```json
+{"version": 1, "courses": {"phone-repair-from-zero": {"title": "Phone repair from zero",
+ "pass": 16, "total": 20, "key": [0,1,2, ...20 integers...]}}}
 ```
 
-`INDEX_FILE=/path/to/index.json` swaps the published index for a local file,
-which is how the tests run offline.
-
-## Limits worth knowing
-
-- A subscribe reply can take up to about five minutes if a command lands in the
-  gap between two poll runs. Scheduled workflows can also start late under load.
-- GitHub disables scheduled workflows in a repository with no activity for 60
-  days. The daily `builds.json` commit keeps this one active.
-- `subs.json` is public because the repository is public. It holds chat ids,
-  codenames and a language, no names. A chat id on its own cannot be messaged by
-  anyone else's bot.
+While that file is empty, every start for a real course answers 400 and no
+certificate can be issued. That is the intended failure direction.
