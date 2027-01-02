@@ -66,6 +66,22 @@ The button on a device page opens `https://t.me/DoctorFixProNotifyBot?start=<pay
    check out is answered exactly like one that does not exist, and lookups are
    limited per address.
 
+## Student progress
+
+`api/progress.py` keeps a student's finished lessons without an account:
+
+- `POST /api/progress {"new": true}` issues a code, `DFP-XXXXXXX`: six base32
+  characters (30 bits) plus a check character. Four-character codes are still
+  accepted so nothing already printed breaks, but they are never issued - four
+  characters plus a check is only 32,768 codes, which one address could walk.
+- `POST /api/progress {"code", "mask"}` stores that student's 20-bit tick mask.
+- `GET /api/progress?code=DFP-XXXXXXX` returns `{"mask": n}`.
+
+It stores nothing but the mask and the time it changed: no name, no email, no
+address, no IP. A typo fails the check character and is refused, on read and on
+write. The record lives in `progress.json` in the private data repository and
+the first write creates it.
+
 ## Applying the answer key
 
 The key lives at `exam_key.json` in the private repository:
