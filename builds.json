@@ -27,14 +27,14 @@
    ]
   },
   "odin_m2": {
-   "seen": "2027-01-02T04:27:27Z",
+   "seen": "2027-01-02T04:31:10Z",
    "sig": "8a59e8ef85fd2a789129afda02fd2f924c4761ad",
    "u": [
     "https://mirrorbits.lineageos.org/full/odin_m2/20261231/lineage-22.2-20261231-nightly-odin_m2-signed.zip"
    ]
   },
   "sunfish": {
-   "seen": "2027-01-02T04:27:27Z",
+   "seen": "2027-01-02T04:31:10Z",
    "sig": "54eb2a6461cd85874dea98a904f1568b76004af8",
    "u": [
     "https://mirrorbits.lineageos.org/full/sunfish/20261231/lineage-24.0-20261231-nightly-sunfish-signed.zip",
@@ -53,5 +53,5 @@
  },
  "inactive": [],
  "index_generated": "2027-01-01",
- "last_run": "2027-01-02T04:27:27Z"
+ "last_run": "2027-01-02T04:31:10Z"
 }
