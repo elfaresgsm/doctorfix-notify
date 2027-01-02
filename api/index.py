@@ -5,6 +5,10 @@ One Vercel Python function, standard library only, no dependencies.
   POST /api/index                Telegram webhook. Answers /start, /stop,
                                  /list and /lang immediately and writes the
                                  subscription to the private data repository.
+                                 A start payload of l_<lang>__<codename> sets
+                                 the chat's language from the page it was
+                                 tapped on; a bare <codename> keeps the chat's
+                                 stored language.
   GET  /api/index?job=check      Daily check, called by the Vercel cron after
                                  the site publishes. Reads the index the site
                                  already publishes, compares each subscribed
@@ -383,7 +387,25 @@ def handle_update(update, subs, sha):
     reply = None
 
     if head == "/start":
-        code = norm_code(arg)
+        # A device page can carry the language of the page it was tapped on:
+        # t.me/<bot>?start=l_<lang>__<codename>. Telegram allows letters,
+        # digits, underscore and hyphen in a start payload, and codenames carry
+        # underscores, so l_xx__ is the separator. A bare codename still works.
+        payload = (arg or "").strip()
+        prefixed = re.match(r"^l_([A-Za-z]{2})__(.+)$", payload)
+        if prefixed:
+            want = prefixed.group(1).lower()
+            payload = prefixed.group(2)
+            if want in LANGS:
+                lang = want
+            elif want != "ar":
+                # A page language the bot does not speak: answer in English,
+                # which is the wider second language, rather than Arabic.
+                lang = "en"
+            if user.get("lang") != lang:
+                user["lang"] = lang
+                changed = True
+        code = norm_code(payload)
         if not code:
             reply = t(lang, "welcome")
         else:

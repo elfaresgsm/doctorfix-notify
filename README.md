@@ -35,6 +35,19 @@ material is stored here, and no file in it should ever carry one.
   `elfaresgsm/doctorfix-notify-data` only. Expires 2027-04-02; rotate before then.
 - `STORE_REPO` - `elfaresgsm/doctorfix-notify-data`.
 
+## The subscribe link on a device page
+
+The button on a device page opens `https://t.me/DoctorFixProNotifyBot?start=<payload>`.
+
+- `l_<lang>__<codename>`, for example `l_en__odin_m2`, carries the language of
+  the page it was tapped on. The bot answers in that language and stores it as
+  the chat's language. Telegram allows letters, digits, underscore and hyphen in
+  a start payload, and codenames carry underscores, so `l_xx__` is the separator.
+- A bare `<codename>` still works and keeps whatever language the chat already
+  has, Arabic for a new chat. Old links and old posts use this form.
+- A page language the bot does not speak (es, pt, id today) is answered in
+  English, the wider second language, rather than Arabic.
+
 ## How a certificate is issued
 
 1. The quiz page calls `POST /api/exam/start {"course": "..."}` and gets a
