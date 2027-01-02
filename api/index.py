@@ -129,7 +129,15 @@ def store_get(path):
     if not STORE_TOKEN:
         raise RuntimeError("STORE_TOKEN is not set")
     res = _request("%s/repos/%s/contents/%s" % (GH, STORE_REPO, path), headers=store_headers())
-    if not isinstance(res, dict) or "content" not in res:
+    if not isinstance(res, dict):
+        return None, None
+    # Above 1 MB the contents API answers {"encoding": "none"} with no content.
+    # Treating that as an empty file would let the next write wipe the file, so
+    # it raises and the caller answers "store unavailable" instead. This check
+    # has to come before the "no content means missing file" shortcut.
+    if res.get("encoding") == "none" or (int(res.get("size") or 0) > 0 and not res.get("content")):
+        raise RuntimeError("the store file is too large to read safely")
+    if "content" not in res:
         return None, None
     raw = base64.b64decode(res["content"])
     try:
@@ -683,6 +691,8 @@ def exam_submit(body, ip):
         "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     registry.setdefault("certificates", []).append(record)
+    if len(json.dumps(registry, sort_keys=True).encode()) > 900000:
+        return 503, {"ok": False, "error": "the certificate registry is full; tell the site owner"}
     try:
         store_put(REGISTRY, registry, rsha, "certificate %s" % number)
     except urllib.error.HTTPError as err:

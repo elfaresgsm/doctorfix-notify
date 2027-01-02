@@ -105,6 +105,13 @@ def read_registry():
         if err.code == 404:
             return {"certificates": []}
         raise
+    # Above 1 MB the contents API answers {"encoding": "none"} with no content.
+    # Reading that as an empty registry would tell every holder their number is
+    # not ours, so it raises instead and the page shows "service unavailable".
+    if payload.get("encoding") == "none" or not payload.get("content"):
+        if int(payload.get("size") or 0) > 0:
+            raise RuntimeError("the registry is too large to read safely")
+        return {"certificates": []}
     raw = base64.b64decode(payload.get("content", "")).decode() or "{}"
     return json.loads(raw)
 

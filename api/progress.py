@@ -63,7 +63,8 @@ B32 = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_RE = re.compile(r"^DFP-([%s]{4}|[%s]{6})([%s])$" % (B32, B32, B32))
 CODE_LENGTH = 6  # 30 bits: enumeration is not a practical attack
 MASK_BITS = 20  # ten lessons per course, two courses; the site's bit layout
-MAX_STUDENTS = 20000
+MAX_STUDENTS = 15000  # about 800 KB of a 1 MB file: the cap fires before the cliff
+MAX_BYTES = 900000  # the contents API stops returning content above 1 MB
 READ_PER_MINUTE = 60
 WRITE_PER_MINUTE = 30
 WRITE_PER_HOUR = 300
@@ -144,11 +145,20 @@ def store_get(cached=True):
             _CACHE.update(doc=doc, sha=None, at=now)
             return doc, None
         raise
-    raw = base64.b64decode(payload.get("content", "")).decode() or "{}"
-    try:
-        doc = json.loads(raw)
-    except ValueError:
+    # Above 1 MB the contents API stops returning content and answers
+    # {"encoding": "none"} instead. Treating that as an empty store would let the
+    # next write replace every student with one, so it is refused outright.
+    size = int(payload.get("size") or 0)
+    if payload.get("encoding") == "none" or not payload.get("content"):
+        if size > 0:
+            raise RuntimeError("the progress file is too large to read safely")
         doc = {"students": {}}
+    else:
+        raw = base64.b64decode(payload.get("content", "")).decode() or "{}"
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            doc = {"students": {}}
     doc.setdefault("students", {})
     _CACHE.update(doc=doc, sha=payload.get("sha"), at=now)
     return doc, payload.get("sha")
@@ -247,6 +257,9 @@ class handler(BaseHTTPRequestHandler):
             if code not in students and len(students) >= MAX_STUDENTS:
                 return self._json(503, {"ok": False, "error": "the progress store is full"})
             students[code] = {"mask": mask, "at": int(time.time())}
+            if len(json.dumps(doc, sort_keys=True).encode()) > MAX_BYTES:
+                return self._json(503, {"ok": False,
+                                        "error": "the progress store is full; your ticks are kept in this browser"})
             try:
                 store_put(doc, sha, "progress: %s" % code)
                 return self._json(200, {"ok": True, "code": code, "mask": mask})
